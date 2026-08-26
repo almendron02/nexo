@@ -6371,6 +6371,24 @@ svg {
 
 .auth-message-page a { align-items: center; display: inline-flex; font-size: 12px; font-weight: 700; gap: 8px; }
 .auth-message-page a svg { height: 14px; width: 14px; }
+.auth-message-page form { margin: 28px 0 16px; }
+.auth-message-page form button {
+  background: var(--accent-blue);
+  border: 0;
+  border-radius: 10px;
+  color: white;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 720;
+  min-height: 48px;
+  padding: 0 20px;
+}
+.auth-message-page form button:hover { background: var(--accent-blue-dark); }
+.auth-message-page form button:focus-visible { outline: 3px solid rgb(36 87 214 / 24%); outline-offset: 3px; }
+.auth-message-page .auth-message-status { font-size: 13px; margin: 0 0 20px; }
+.auth-message-page .auth-message-status.is-success { color: var(--green); }
+.auth-message-page .auth-message-status.is-error { color: #76551d; }
 
 .completion-account-step > p {
   color: var(--ink-soft);

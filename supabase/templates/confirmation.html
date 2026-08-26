@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Welcome to Nexo</title>
+  </head>
+  <body style="margin:0;background:#f3efe6;color:#151515;font-family:Arial,Helvetica,sans-serif;">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Confirm your email and begin your path through Spanish grammar.</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f3efe6;">
+      <tr>
+        <td align="center" style="padding:42px 18px;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background:#fffdf8;border:1px solid #ded8cc;border-radius:18px;overflow:hidden;">
+            <tr>
+              <td style="padding:24px 34px;border-bottom:1px solid #e8e2d8;">
+                <span style="font-family:Georgia,'Times New Roman',serif;font-size:26px;font-weight:700;letter-spacing:-1px;">Nexo</span>
+                <span style="display:block;margin-top:5px;color:#6f6a61;font-size:10px;font-weight:700;letter-spacing:1.7px;text-transform:uppercase;">Spanish grammar, in order</span>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:48px 34px 42px;">
+                <p style="margin:0 0 15px;color:#2457d6;font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;">Welcome to Nexo</p>
+                <h1 style="margin:0 0 22px;font-family:Georgia,'Times New Roman',serif;font-size:42px;line-height:1.05;letter-spacing:-1.5px;font-weight:700;">Your course path is ready.</h1>
+                <p style="margin:0 0 16px;color:#44413c;font-size:17px;line-height:1.65;">Thank you for joining Nexo. You now have a complete path through Spanish grammar—with a beginning, a clear order, and an end.</p>
+                <p style="margin:0 0 30px;color:#44413c;font-size:17px;line-height:1.65;">Confirm your email to save your progress, continue across devices, and keep every lesson, checkpoint, and review connected.</p>
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                  <tr>
+                    <td bgcolor="#2457d6" style="border-radius:10px;">
+                      <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=email" style="display:inline-block;padding:15px 24px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;">Confirm my email</a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:30px 0 0;color:#777168;font-size:12px;line-height:1.6;">If the button does not work, copy and paste this link into your browser:<br><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=email" style="color:#2457d6;word-break:break-all;">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=email</a></p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:24px 34px;background:#f8f5ee;border-top:1px solid #e8e2d8;color:#777168;font-size:12px;line-height:1.6;">
+                You received this message because an account was created for Nexo. If that was not you, you can safely ignore this email.
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

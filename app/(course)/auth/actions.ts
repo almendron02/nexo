@@ -3,7 +3,6 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { safeNextPath } from "@/lib/auth-navigation";
-import { absoluteUrl } from "@/lib/site";
 import { createClient } from "@/lib/supabase/server";
 
 export type AuthActionState = { error: string | null };
@@ -44,22 +43,23 @@ export async function signUpAction(_state: AuthActionState = initialError, formD
   if (password.length < 12) return { error: "Use at least 12 characters for your password." };
   if (formData.get("terms") !== "accepted") return { error: "Please accept the Terms of Use and acknowledge the Privacy Notice." };
 
-  // Confirmation emails must return to the public site, even when an account
-  // is created while testing the course from localhost.
-  const callbackUrl = new URL(absoluteUrl("/auth/callback"));
-  callbackUrl.searchParams.set("next", next);
-
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
-    options: { emailRedirectTo: callbackUrl.toString() },
   });
 
   if (error) return { error: error.message };
   if (data.session) redirect(next);
 
   const cookieStore = await cookies();
+  cookieStore.set("nexo-auth-email", email, {
+    httpOnly: true,
+    maxAge: 60 * 60,
+    path: "/",
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+  });
   cookieStore.set("nexo-auth-next", next, {
     httpOnly: true,
     maxAge: 60 * 60,
@@ -68,6 +68,18 @@ export async function signUpAction(_state: AuthActionState = initialError, formD
     secure: process.env.NODE_ENV === "production",
   });
   redirect("/auth/check-email");
+}
+
+export async function resendConfirmationAction(_formData: FormData) {
+  void _formData;
+  const cookieStore = await cookies();
+  const email = cookieStore.get("nexo-auth-email")?.value ?? "";
+
+  if (!validEmail(email)) redirect("/auth/sign-up");
+
+  const supabase = await createClient();
+  const { error } = await supabase.auth.resend({ type: "signup", email });
+  redirect(`/auth/check-email?status=${error ? "error" : "sent"}`);
 }
 
 export async function signOutAction() {
