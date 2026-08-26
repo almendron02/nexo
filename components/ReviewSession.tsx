@@ -9,6 +9,9 @@ import { moduleReviewSets, type ModuleReviewItem, type ModuleReviewSet } from "@
 import { isAcceptedAnswer } from "@/lib/prototype-state";
 import { playAnswerFeedback, playCompletionSound } from "@/lib/answer-feedback-audio";
 import { recordAttempt, usePrototypeState } from "@/lib/prototype-store";
+import { useRandomizedResponses } from "@/lib/randomize-responses";
+
+const noReviewOptions: readonly { id: string; label: string }[] = [];
 
 function reviewHeading(item: ModuleReviewItem) {
   if (item.kind === "builder") return "Build the complete message.";
@@ -24,6 +27,8 @@ function ReviewPractice({ review, onExit }: { review: ModuleReviewSet; onExit: (
   const [feedback, setFeedback] = useState<{ correct: boolean; message: string } | null>(null);
   const item = review.items[index];
   const complete = index >= review.items.length;
+  const itemOptions = item && "options" in item ? item.options : noReviewOptions;
+  const randomizedOptions = useRandomizedResponses(itemOptions, item?.id ?? "review-complete");
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -90,7 +95,7 @@ function ReviewPractice({ review, onExit }: { review: ModuleReviewSet; onExit: (
             </>
           ) : (
             <div className="review-choice-options" role="group" aria-label="Answer choices">
-              {item.options.map((option) => {
+              {randomizedOptions.map((option) => {
                 const selected = answer === option.id;
                 const resultClass = selected && feedback ? feedback.correct ? " is-correct" : " is-wrong" : "";
                 return (

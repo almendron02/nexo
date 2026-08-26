@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -31,6 +31,7 @@ import { SpanishAudio } from "@/components/SpanishAudio";
 import { SpanishTypingHelp } from "@/components/SpanishTypingHelp";
 import { playAnswerFeedback, playCompletionSound } from "@/lib/answer-feedback-audio";
 import { completeLesson, recordAttempt, usePrototypeState } from "@/lib/prototype-store";
+import { useRandomizedResponses } from "@/lib/randomize-responses";
 
 type CompleteHandler = (blockId: string) => void;
 
@@ -106,6 +107,7 @@ function ComparisonSection({ block }: { block: ComparisonBlock }) {
 function ChoiceSection({ block, onComplete }: { block: ChoiceBlock; onComplete: CompleteHandler }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [correct, setCorrect] = useState(false);
+  const randomizedOptions = useRandomizedResponses(block.options, block.id);
 
   const choose = (optionId: string) => {
     if (correct) return;
@@ -138,7 +140,7 @@ function ChoiceSection({ block, onComplete }: { block: ChoiceBlock; onComplete: 
       ) : null}
       <p className="interaction-prompt">{block.prompt}</p>
       <div className="choice-options">
-        {block.options.map((option) => (
+        {randomizedOptions.map((option) => (
           <button
             className={`choice-option ${selected === option.id ? "is-selected" : ""} ${correct && option.id === block.correctOptionId ? "is-correct" : ""}`}
             disabled={correct}
@@ -165,6 +167,7 @@ function SortSection({ block, onComplete }: { block: SortBlock; onComplete: Comp
   const [selected, setSelected] = useState<string | null>(null);
   const [placed, setPlaced] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
+  const randomizedItems = useRandomizedResponses(block.items, block.id);
 
   const place = (bucketId: string) => {
     if (!selected) {
@@ -198,7 +201,7 @@ function SortSection({ block, onComplete }: { block: SortBlock; onComplete: Comp
       <BlockHeading eyebrow={block.eyebrow} heading={block.heading} />
       <p className="interaction-prompt">{block.prompt}</p>
       <div className="sort-items" aria-label="Meanings to sort">
-        {block.items.filter((item) => !placed[item.id]).map((item) => (
+        {randomizedItems.filter((item) => !placed[item.id]).map((item) => (
           <button className={selected === item.id ? "sort-chip is-selected" : "sort-chip"} key={item.id} onClick={() => { setSelected(item.id); setMessage(null); }} type="button">
             {item.label}
           </button>
@@ -222,7 +225,8 @@ function SortSection({ block, onComplete }: { block: SortBlock; onComplete: Comp
 function BuilderSection({ block, onComplete }: { block: BuilderBlock; onComplete: CompleteHandler }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<{ correct: boolean; text: string } | null>(null);
-  const available = block.tokens.filter((token) => !selected.includes(token));
+  const randomizedTokens = useRandomizedResponses(block.tokens, block.id);
+  const available = randomizedTokens.filter((token) => !selected.includes(token));
 
   const check = () => {
     const correct = selected.join("|") === block.correctOrder.join("|");
@@ -294,9 +298,12 @@ function ReadingSection({ block, onComplete }: { block: ReadingBlock; onComplete
               <span>{String(index + 1).padStart(2, "0")}</span>
               <div>
                 <h3>{question.prompt}</h3>
-                <div className="choice-options choice-options--small">
-                  {question.options.map((option) => <button className={`${result?.selected === option.id ? "is-selected" : ""} ${result?.correct && question.correctOptionId === option.id ? "is-correct" : ""}`} disabled={result?.correct} key={option.id} onClick={() => answer(question.id, option.id)} type="button">{option.label}</button>)}
-                </div>
+                <ReadingQuestionOptions
+                  answer={answer}
+                  blockId={block.id}
+                  question={question}
+                  result={result}
+                />
                 {result ? <div className={result.correct ? "micro-feedback is-correct" : "micro-feedback is-wrong"}>{result.correct ? <Check aria-hidden="true" /> : <RotateCcw aria-hidden="true" />}<span>{result.correct ? question.feedback : "Read the exact sentence again and try once more."}</span></div> : null}
               </div>
             </article>
@@ -304,6 +311,26 @@ function ReadingSection({ block, onComplete }: { block: ReadingBlock; onComplete
         })}
       </div>
     </BlockFrame>
+  );
+}
+
+function ReadingQuestionOptions({
+  answer,
+  blockId,
+  question,
+  result,
+}: {
+  answer: (questionId: string, optionId: string) => void;
+  blockId: string;
+  question: ReadingBlock["questions"][number];
+  result?: { selected: string; correct: boolean };
+}) {
+  const randomizedOptions = useRandomizedResponses(question.options, `${blockId}:${question.id}`);
+
+  return (
+    <div className="choice-options choice-options--small">
+      {randomizedOptions.map((option) => <button className={`${result?.selected === option.id ? "is-selected" : ""} ${result?.correct && question.correctOptionId === option.id ? "is-correct" : ""}`} disabled={result?.correct} key={option.id} onClick={() => answer(question.id, option.id)} type="button">{option.label}</button>)}
+    </div>
   );
 }
 
@@ -552,7 +579,305 @@ function RenderBlock({ block, onComplete }: { block: LessonBlock; onComplete: Co
   }
 }
 
-export function LessonExperience({ lesson }: { lesson: LessonDefinition }) {
+type SectionNavigationState = {
+  activeIndex: number;
+  readSections: number[];
+  visitedSections: number[];
+};
+
+const sectionedLessonStorageVersion = "v1";
+const sectionNavigationListeners = new Set<() => void>();
+const sectionNavigationFallback = new Map<string, string>();
+
+function subscribeToSectionNavigation(listener: () => void) {
+  sectionNavigationListeners.add(listener);
+  return () => sectionNavigationListeners.delete(listener);
+}
+
+function readSectionNavigation(key: string) {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(key) ?? sectionNavigationFallback.get(key) ?? "";
+  } catch {
+    return sectionNavigationFallback.get(key) ?? "";
+  }
+}
+
+function writeSectionNavigation(key: string, value: string) {
+  sectionNavigationFallback.set(key, value);
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // The in-memory fallback keeps navigation working when storage is unavailable.
+  }
+  sectionNavigationListeners.forEach((listener) => listener());
+}
+
+function parseSectionNavigation(raw: string, sectionCount: number): SectionNavigationState {
+  const validIndices = (values: number[] | undefined) => (values ?? []).filter((index) => Number.isInteger(index) && index >= 0 && index < sectionCount);
+  try {
+    const saved = JSON.parse(raw) as Partial<SectionNavigationState>;
+    const activeIndex = Math.min(Math.max(saved.activeIndex ?? 0, 0), sectionCount - 1);
+    return {
+      activeIndex,
+      readSections: validIndices(saved.readSections),
+      visitedSections: Array.from(new Set([0, activeIndex, ...validIndices(saved.visitedSections)])),
+    };
+  } catch {
+    return { activeIndex: 0, readSections: [], visitedSections: [0] };
+  }
+}
+
+function expectedInteractionIds(block: LessonBlock) {
+  switch (block.type) {
+    case "choice":
+    case "builder":
+    case "free-write":
+      return [block.id];
+    case "sort":
+      return block.items.map((item) => `${block.id}:${item.id}`);
+    case "reading":
+      return block.questions.map((question) => `${block.id}:${question.id}`);
+    case "fill":
+      return block.items.map((item) => `${block.id}:${item.id}`);
+    case "story-fill":
+      return block.verses.flatMap((verse) => verse.parts.filter((part) => part.type === "blank").map((part) => `${block.id}:${part.id}`));
+    default:
+      return [];
+  }
+}
+
+function completedBlockIdsFromAttempts(lesson: LessonDefinition, attempts: Array<{ interactionId: string; correct: boolean }>) {
+  const correctIds = new Set(attempts.filter((attempt) => attempt.correct).map((attempt) => attempt.interactionId));
+  return new Set(
+    lesson.blocks
+      .filter((block) => {
+        const expected = expectedInteractionIds(block);
+        return expected.length > 0 && expected.every((interactionId) => correctIds.has(interactionId));
+      })
+      .map((block) => block.id),
+  );
+}
+
+function SectionedLessonExperience({ lesson }: { lesson: LessonDefinition }) {
+  const state = usePrototypeState();
+  const contentRef = useRef<HTMLElement>(null);
+  const [completedBlocks, setCompletedBlocks] = useState<Set<string>>(new Set());
+  const [finished, setFinished] = useState(state.completedLessons.includes(lesson.id));
+  const [moduleNumber = "0"] = lesson.id.split(".");
+  const storageKey = `nexo:lesson-sections:${lesson.id}:${sectionedLessonStorageVersion}`;
+  const sections = useMemo(() => [
+    { id: `${lesson.id}-introduction`, label: "Introduction", kind: "introduction" as const },
+    ...lesson.blocks.map((block) => ({ id: block.id, label: block.eyebrow ?? block.heading, kind: "block" as const, block })),
+    { id: `${lesson.id}-completion`, label: "Finish lesson", kind: "completion" as const },
+  ], [lesson]);
+  const navigationSnapshot = useSyncExternalStore(
+    subscribeToSectionNavigation,
+    () => readSectionNavigation(storageKey),
+    () => "",
+  );
+  const navigation = useMemo(
+    () => parseSectionNavigation(navigationSnapshot, sections.length),
+    [navigationSnapshot, sections.length],
+  );
+  const restoredCompletedBlocks = useMemo(
+    () => completedBlockIdsFromAttempts(lesson, state.attempts),
+    [lesson, state.attempts],
+  );
+  const effectiveCompletedBlocks = useMemo(
+    () => new Set([...restoredCompletedBlocks, ...completedBlocks]),
+    [completedBlocks, restoredCompletedBlocks],
+  );
+  const interactiveCount = lesson.blocks.filter((block) => interactiveTypes.has(block.type)).length;
+  const lessonAttempts = state.attempts.filter((attempt) => lesson.blocks.some((block) => attempt.interactionId.startsWith(block.id)));
+  const firstAttempts = useMemo(() => lessonAttempts.filter((attempt) => attempt.attemptNumber === 1 && attempt.kind !== "writing"), [lessonAttempts]);
+  const firstCorrect = firstAttempts.filter((attempt) => attempt.correct).length;
+  const independentCorrect = new Set(state.evidence.filter((item) => item.correct && item.independent && lesson.blocks.some((block) => item.interactionId.startsWith(block.id))).map((item) => item.interactionId)).size;
+  const writingComplete = lessonAttempts.some((attempt) => attempt.kind === "writing" && attempt.correct);
+  const trackableSectionCount = lesson.blocks.length + 1;
+  const completedSectionCount = (navigation.readSections.includes(0) ? 1 : 0) + lesson.blocks.reduce((total, block, index) => {
+    const sectionIndex = index + 1;
+    if (interactiveTypes.has(block.type)) return total + (effectiveCompletedBlocks.has(block.id) ? 1 : 0);
+    return total + (navigation.readSections.includes(sectionIndex) ? 1 : 0);
+  }, 0);
+  const progress = finished ? 100 : Math.round((completedSectionCount / trackableSectionCount) * 100);
+  const moduleHref = lesson.experience?.returnHref ?? `/module/${moduleNumber}`;
+  const returnLabel = lesson.experience?.returnLabel ?? (moduleNumber === "0" ? "Start Here" : `Module ${moduleNumber}`);
+  const completesFreeIntroduction = lesson.id === "0.5";
+
+  const setNavigation = (update: (current: SectionNavigationState) => SectionNavigationState) => {
+    const current = parseSectionNavigation(readSectionNavigation(storageKey), sections.length);
+    writeSectionNavigation(storageKey, JSON.stringify(update(current)));
+  };
+
+  const markComplete: CompleteHandler = (blockId) => {
+    setCompletedBlocks((current) => {
+      if (current.has(blockId)) return current;
+      const next = new Set(current);
+      next.add(blockId);
+      return next;
+    });
+  };
+
+  const isStaticSection = (index: number) => {
+    if (index === 0) return true;
+    const block = lesson.blocks[index - 1];
+    return Boolean(block && !interactiveTypes.has(block.type));
+  };
+
+  const moveToSection = (targetIndex: number) => {
+    const nextIndex = Math.min(Math.max(targetIndex, 0), sections.length - 1);
+    setNavigation((current) => ({
+      ...current,
+      activeIndex: nextIndex,
+      readSections: isStaticSection(current.activeIndex)
+        ? Array.from(new Set([...current.readSections, current.activeIndex]))
+        : current.readSections,
+      visitedSections: Array.from(new Set([...current.visitedSections, nextIndex])),
+    }));
+    window.requestAnimationFrame(() => {
+      contentRef.current?.querySelector<HTMLElement>(`[data-section-index="${nextIndex}"]`)?.focus();
+    });
+  };
+
+  const finish = async () => {
+    await completeLesson(lesson.id);
+    playCompletionSound();
+    setFinished(true);
+  };
+
+  const sectionIsComplete = (index: number) => {
+    if (index === sections.length - 1) return finished;
+    if (index === 0) return navigation.readSections.includes(index);
+    const block = lesson.blocks[index - 1];
+    if (!block) return false;
+    return interactiveTypes.has(block.type)
+      ? effectiveCompletedBlocks.has(block.id)
+      : navigation.readSections.includes(index);
+  };
+
+  return (
+    <div className="lesson-page sectioned-lesson">
+      <header className="lesson-topbar lesson-topbar--sticky sectioned-lesson__topbar">
+        <Link href={moduleHref}><ArrowLeft aria-hidden="true" /> <span>{returnLabel}</span></Link>
+        <div><strong>{lesson.id}</strong><span>{lesson.title}</span></div>
+        <Link aria-label="Close lesson" href={moduleHref}><X aria-hidden="true" /></Link>
+      </header>
+      <div className="lesson-progress"><span style={{ width: `${progress}%` }} /></div>
+
+      <div className="sectioned-lesson__layout">
+        <nav aria-label={`Lesson ${lesson.id} sections`} className="lesson-section-nav">
+          <div className="lesson-section-nav__heading">
+            <p className="eyebrow">Lesson navigator</p>
+            <strong>{navigation.activeIndex + 1} of {sections.length}</strong>
+          </div>
+          <label className="lesson-section-nav__select">
+            <span>Current section</span>
+            <select onChange={(event) => moveToSection(Number(event.target.value))} value={navigation.activeIndex}>
+              {sections.map((section, index) => <option key={section.id} value={index}>{index + 1}. {section.label}</option>)}
+            </select>
+          </label>
+          <ol>
+            {sections.map((section, index) => {
+              const active = navigation.activeIndex === index;
+              const complete = sectionIsComplete(index);
+              const visited = navigation.visitedSections.includes(index);
+              return (
+                <li key={section.id}>
+                  <button
+                    aria-current={active ? "step" : undefined}
+                    className={`${active ? "is-active" : ""} ${complete ? "is-complete" : ""} ${visited ? "is-visited" : ""}`}
+                    onClick={() => moveToSection(index)}
+                    type="button"
+                  >
+                    <span>{complete ? <Check aria-hidden="true" /> : String(index + 1).padStart(2, "0")}</span>
+                    <strong>{section.label}</strong>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+
+        <main className="lesson-section-stage" ref={contentRef}>
+          <div className="lesson-section-stage__content">
+            <section
+              aria-labelledby={`${lesson.id}-intro-title`}
+              className="lesson-section-panel lesson-section-panel--intro"
+              data-section-index="0"
+              hidden={navigation.activeIndex !== 0}
+              tabIndex={-1}
+            >
+              <p className="eyebrow">Lesson {lesson.id}</p>
+              <h1 id={`${lesson.id}-intro-title`}>{lesson.displayTitle}</h1>
+              <p>{lesson.dek}</p>
+            </section>
+
+            {lesson.blocks.map((block, index) => {
+              const sectionIndex = index + 1;
+              return (
+                <div
+                  className="lesson-section-panel"
+                  data-section-index={sectionIndex}
+                  hidden={navigation.activeIndex !== sectionIndex}
+                  key={block.id}
+                  tabIndex={-1}
+                >
+                  <RenderBlock block={block} onComplete={markComplete} />
+                </div>
+              );
+            })}
+
+            <section
+              className="lesson-section-panel lesson-section-panel--completion"
+              data-section-index={sections.length - 1}
+              hidden={navigation.activeIndex !== sections.length - 1}
+              tabIndex={-1}
+            >
+              <div className="lesson-completion">
+                {finished ? (
+                  <>
+                    <div className="completion-mark"><Check aria-hidden="true" /></div>
+                    <p className="eyebrow">Lesson complete</p>
+                    <h2>{lesson.completion.title}</h2>
+                    <p>{lesson.completion.message}</p>
+                    <div className="result-grid">
+                      <article><span>First attempts</span><strong>{firstCorrect} / {Math.max(firstAttempts.length, 1)}</strong><small>correct before retry</small></article>
+                      <article><span>Independent recall</span><strong>{independentCorrect}</strong><small>ideas retrieved</small></article>
+                      <article><span>Original Spanish</span><strong>{writingComplete ? "Done" : "Revisit"}</strong><small>production evidence</small></article>
+                    </div>
+                    {completesFreeIntroduction ? (
+                      <div className="completion-account-step">
+                        <p>You finished Start Here. Create a free account to preserve this work and continue through every module, checkpoint, and review set.</p>
+                        <div className="completion-actions"><Link className="button button--dark" href="/auth/sign-up?next=/module/1">Create a free account <ArrowRight aria-hidden="true" /></Link><Link className="button button--ghost" href="/course">View the course map</Link></div>
+                      </div>
+                    ) : <div className="completion-actions"><Link className="button button--dark" href={moduleHref}>Return to {returnLabel} <ArrowRight aria-hidden="true" /></Link><Link className="button button--ghost" href="/dashboard">Done for today</Link></div>}
+                  </>
+                ) : (
+                  <>
+                    <p className="eyebrow">End of lesson</p>
+                    <h2>Make the evidence count.</h2>
+                    <p>{effectiveCompletedBlocks.size >= interactiveCount ? "You completed every interaction. Save the lesson to your course progress." : `Complete ${interactiveCount - effectiveCompletedBlocks.size} more interaction${interactiveCount - effectiveCompletedBlocks.size === 1 ? "" : "s"} before finishing.`}</p>
+                    <button className="button button--dark button--large" disabled={effectiveCompletedBlocks.size < interactiveCount} onClick={finish} type="button">Complete lesson <Check aria-hidden="true" /></button>
+                  </>
+                )}
+              </div>
+            </section>
+          </div>
+
+          <footer className="lesson-section-controls" aria-label="Lesson section controls">
+            <button disabled={navigation.activeIndex === 0} onClick={() => moveToSection(navigation.activeIndex - 1)} type="button"><ArrowLeft aria-hidden="true" /><span><small>Back</small>{sections[navigation.activeIndex - 1]?.label ?? "Introduction"}</span></button>
+            {navigation.activeIndex < sections.length - 1 ? (
+              <button className="is-primary" onClick={() => moveToSection(navigation.activeIndex + 1)} type="button"><span><small>Continue</small>{sections[navigation.activeIndex + 1]?.label}</span><ArrowRight aria-hidden="true" /></button>
+            ) : <span />}
+          </footer>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function ContinuousLessonExperience({ lesson }: { lesson: LessonDefinition }) {
   const state = usePrototypeState();
   const [started, setStarted] = useState(false);
   const [completedBlocks, setCompletedBlocks] = useState<Set<string>>(new Set());
@@ -676,4 +1001,9 @@ export function LessonExperience({ lesson }: { lesson: LessonDefinition }) {
       </main>
     </div>
   );
+}
+
+export function LessonExperience({ lesson }: { lesson: LessonDefinition }) {
+  if (lesson.experience?.kind === "checkpoint") return <ContinuousLessonExperience lesson={lesson} />;
+  return <SectionedLessonExperience lesson={lesson} />;
 }

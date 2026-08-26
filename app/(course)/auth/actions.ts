@@ -1,8 +1,9 @@
 "use server";
 
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { safeNextPath } from "@/lib/auth-navigation";
+import { absoluteUrl } from "@/lib/site";
 import { createClient } from "@/lib/supabase/server";
 
 export type AuthActionState = { error: string | null };
@@ -43,9 +44,9 @@ export async function signUpAction(_state: AuthActionState = initialError, formD
   if (password.length < 12) return { error: "Use at least 12 characters for your password." };
   if (formData.get("terms") !== "accepted") return { error: "Please accept the Terms of Use and acknowledge the Privacy Notice." };
 
-  const requestHeaders = await headers();
-  const origin = requestHeaders.get("origin") ?? process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
-  const callbackUrl = new URL("/auth/callback", origin);
+  // Confirmation emails must return to the public site, even when an account
+  // is created while testing the course from localhost.
+  const callbackUrl = new URL(absoluteUrl("/auth/callback"));
   callbackUrl.searchParams.set("next", next);
 
   const supabase = await createClient();
